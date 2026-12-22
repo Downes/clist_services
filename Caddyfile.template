@@ -1,0 +1,54 @@
+# Generated from Caddyfile.template by setup.sh. Edit the template, then re-run
+# setup.sh, rather than editing the generated Caddyfile (it is overwritten).
+#
+# Placeholders: __DOMAIN__, __ACME_EMAIL__
+
+{
+	# Let's Encrypt uses this address for certificate expiry notices only
+	email __ACME_EMAIL__
+}
+
+# CList: 100% client-side static app
+clist.__DOMAIN__ {
+	root * /srv/clist
+	encode gzip
+
+	# defaults.js changes whenever an admin saves App Settings, so browsers
+	# must re-check it rather than use a cached copy
+	@defaults path /defaults.js
+	header @defaults Cache-Control "no-cache"
+
+	# Repository housekeeping files are not part of the app
+	@hidden path /.*
+	respond @hidden 404
+
+	file_server
+}
+
+# kvstore: accounts and encrypted credential storage (JSON API only)
+#
+# CORS is handled here, not in the Flask app. Only this install's own CList
+# may call kvstore from a browser. To allow another origin (e.g. an add-on
+# service with its own browser login), duplicate the @options_clist and
+# @cors_clist pair for it.
+kvstore.__DOMAIN__ {
+	@options_clist {
+		method OPTIONS
+		header Origin https://clist.__DOMAIN__
+	}
+	@cors_clist header Origin https://clist.__DOMAIN__
+
+	handle @options_clist {
+		header Access-Control-Allow-Origin "https://clist.__DOMAIN__"
+		header Access-Control-Allow-Credentials "true"
+		header Access-Control-Allow-Methods "GET, POST, PUT, DELETE, OPTIONS"
+		header Access-Control-Allow-Headers "Content-Type, Authorization"
+		respond 204
+	}
+
+	handle {
+		header @cors_clist >Access-Control-Allow-Origin "https://clist.__DOMAIN__"
+		header @cors_clist >Access-Control-Allow-Credentials "true"
+		reverse_proxy kvstore:5000
+	}
+}
