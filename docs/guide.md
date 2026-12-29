@@ -7,9 +7,15 @@ instead of someone else's.
 
 Expect about an hour, most of it in part 2 (preparing the VPS).
 
+**What this installs today:** CList and kvstore only. CList's add-on services
+(collaborative editing, chat, annotations, surveys, pastebin and so on) are not
+part of this installer yet, so those features are switched off on your server.
+See [What gets installed](#41-what-gets-installed).
+
 **Contents**
 
-1. [What you need](#1-what-you-need)
+0. [How to read this guide](#0-how-to-read-this-guide)
+1. [Before you start](#1-before-you-start)
 2. [Prepare and secure the VPS](#2-prepare-and-secure-the-vps)
 3. [Install Docker](#3-install-docker)
 4. [Install CList services](#4-install-clist-services)
@@ -20,28 +26,126 @@ Expect about an hour, most of it in part 2 (preparing the VPS).
 
 ---
 
-## 1. What you need
+## 0. How to read this guide
 
-- **A VPS** running Ubuntu 24.04 LTS. 1 CPU, 1 GB RAM and 20 GB of disk are enough for
-  the core services. You need root or sudo access over SSH.
+- **Two computers are involved.** *Your computer* is the one in front of you.
+  *The VPS* is the server you rent. Each block of commands says where it runs.
+  You reach the VPS by typing `ssh ...` on your computer. After that, the
+  commands you type run on the VPS until you type `exit`.
+- **On Windows**, use PowerShell for the "your computer" commands. Windows 10 and
+  11 include `ssh`. On macOS or Linux, use Terminal.
+- **Replace anything in angle brackets**, like `<vps-ip>`, with your own value,
+  without the brackets. For example, `ssh ubuntu@<vps-ip>` becomes
+  `ssh ubuntu@203.0.113.7`.
+- **Text after `#`** on a command line is a comment. You can paste it; the shell
+  ignores it.
+- **`sudo`** runs one command as the administrator (root). On the VPS you work as
+  an ordinary user, so any command that changes the system needs `sudo` in front.
+  It applies to **that one command only**: in `sudo apt update && sudo apt upgrade`,
+  `&&` starts a second command, which needs its own `sudo`. The first time, `sudo`
+  asks for *your user's* password (not root's).
+
+---
+
+## 1. Before you start
+
+You need:
+
+- **A VPS** running **Ubuntu 24.04 LTS**. 1 CPU, 1 GB RAM and 20 GB of disk are
+  enough. This guide uses OVHcloud as its example, but any provider works.
 - **A domain name** you control, and access to its DNS settings.
-- **An SSH key** on the computer you work from. If you don't have one, create it
-  with `ssh-keygen -t ed25519` on your own computer (not on the VPS).
+- **An SSH key** on your computer (next section).
 
-### DNS records
+### 1.1 Your SSH key
 
-Create these records at your DNS provider, pointing at the VPS's public IP address:
+An SSH key is a pair of files: a **private key**, which never leaves your
+computer, and a **public key** (ending in `.pub`), which you give to servers. The
+server then lets in whoever holds the matching private key, with no password.
 
-| Type | Name      | Value            |
-|------|-----------|------------------|
-| A    | `clist`   | your VPS IPv4    |
-| A    | `kvstore` | your VPS IPv4    |
+**On your computer**, check whether you already have one:
 
-If your VPS also has an IPv6 address, add matching `AAAA` records. **Don't add
-`AAAA` records unless the server really answers on IPv6.** Let's Encrypt prefers
-IPv6, and a wrong `AAAA` record makes certificate requests fail.
+```powershell
+# Windows (PowerShell)
+Get-ChildItem "$env:USERPROFILE\.ssh\*.pub"
+```
 
-DNS changes can take a while to take effect. Check with `getent hosts clist.<your-domain>`.
+```bash
+# macOS / Linux
+ls ~/.ssh/*.pub
+```
+
+If nothing is listed, create one. Press Enter to accept the default file name. A
+passphrase is optional but recommended:
+
+```bash
+ssh-keygen -t ed25519
+```
+
+Copy the **public** key so you can paste it into your provider's form:
+
+```powershell
+# Windows (PowerShell)
+Get-Content "$env:USERPROFILE\.ssh\id_ed25519.pub" | Set-Clipboard
+```
+
+```bash
+# macOS
+pbcopy < ~/.ssh/id_ed25519.pub
+# Linux: print it, then select and copy the line
+cat ~/.ssh/id_ed25519.pub
+```
+
+It is one line starting with `ssh-ed25519`. **Only ever give out the `.pub`
+file.** The file without `.pub` is your private key.
+
+### 1.2 Create the VPS
+
+When you order or reinstall the VPS, choose **Ubuntu 24.04**, and paste your public
+key into the **SSH key** field. The provider then installs it for the server's
+first user.
+
+Note the VPS's **IPv4 address** and the **username** to log in with. On OVHcloud
+and most Ubuntu images it is `ubuntu`; a few providers use `root`. The
+provider's email or control panel says which.
+
+### 1.3 DNS records
+
+Each service gets its own name under your domain: `clist.<your-domain>`,
+`kvstore.<your-domain>`, and later one per add-on service (`pastebin.`, `collab.`
+and so on). Separate names keep each service in its own browser security zone,
+so a bug in one can't reach CList's logins.
+
+At your DNS provider, choose **one** of these, pointing at the VPS's IPv4 address.
+
+**Option A: one wildcard record (recommended).** It covers every name, including
+services added later, so you never need to come back here:
+
+| Type | Name | Value         |
+|------|------|---------------|
+| A    | `*`  | your VPS IPv4 |
+
+Records you already have, such as `www` or `mail`, still win over the wildcard,
+so they keep working. Any *other* name under your domain now reaches the VPS,
+where Caddy answers only the names it serves.
+
+If the domain is already in use for other things and you would rather keep the
+wildcard out of it, put the services one level down: create `*.apps` (for
+example), and give `setup.sh` `apps.<your-domain>` as the base domain. CList is
+then at `clist.apps.<your-domain>`.
+
+**Option B: one record per name.** Create these now, and one more each time you
+add a service:
+
+| Type | Name      | Value         |
+|------|-----------|---------------|
+| A    | `clist`   | your VPS IPv4 |
+| A    | `kvstore` | your VPS IPv4 |
+
+If your VPS also has an IPv6 address, you can add matching `AAAA` records (`*` for
+option A), but **don't add `AAAA` records unless the server really answers on IPv6.** Let's
+Encrypt prefers IPv6, and a wrong `AAAA` record makes certificate requests fail.
+
+DNS changes can take a while to take effect. `setup.sh` checks them for you later.
 
 ---
 
@@ -51,35 +155,78 @@ A new VPS is reachable by the whole internet from the moment it starts, and
 automated scanners will find it within minutes. Do these steps before installing
 anything.
 
-### 2.1 Log in and update
+### 2.1 Log in
+
+**On your computer:**
 
 ```bash
-ssh root@<vps-ip>          # or the user your provider gave you
-apt update && apt full-upgrade -y
-reboot                     # if a new kernel was installed
+ssh ubuntu@<vps-ip>
 ```
 
-### 2.2 Create your own user
+If your key isn't in the default place, name it: `ssh -i <path-to-private-key> ubuntu@<vps-ip>`.
 
-Work as an ordinary user with `sudo`, not as root. Skip this step if your
-provider already gave you a non-root sudo user (often called `ubuntu`).
+What you may see the first time:
+
+- **"The authenticity of host ... can't be established"** with a fingerprint.
+  This is normal on a first connection. Type `yes`.
+- **"WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!"** This appears if you
+  reinstalled the VPS (it got new server keys) and your computer remembers the old
+  ones. If you did just reinstall, remove the old entry **on your computer** and
+  connect again:
+  ```bash
+  ssh-keygen -R <vps-ip>
+  ```
+  If you did *not* reinstall, stop and ask your provider. It can mean someone
+  is intercepting the connection.
+- **"You are required to change your password immediately"**. Some providers
+  (OVHcloud among them) create the user with an expired, unknown password. Your
+  key still logs you in, but you need a password for `sudo`. OVHcloud emails a
+  link to a temporary password when the installation finishes. Enter that as
+  the current password, then choose a new one. Keep it somewhere safe.
+
+When you see a prompt like `ubuntu@vps-...:~$`, you are on the VPS.
+
+### 2.2 Update the system
+
+**On the VPS:**
 
 ```bash
-adduser alice              # choose your own name
+sudo apt update && sudo apt full-upgrade -y
+```
+
+If an update needs a restart, the file `/var/run/reboot-required` exists. Check
+and restart if needed:
+
+```bash
+ls /var/run/reboot-required && sudo reboot
+```
+
+A reboot closes your connection. Wait a minute, then `ssh` in again.
+
+### 2.3 Only if you logged in as `root`
+
+Skip this if you log in as `ubuntu` (or another non-root user your provider
+created). Otherwise, create your own user to work as. **On the VPS:**
+
+```bash
+adduser alice              # choose your own name; it asks for a password
 usermod -aG sudo alice
 ```
 
-### 2.3 SSH keys only
-
-From **your own computer**, copy your public key to the new user:
+Then **on your computer**, copy your key to it and log in as that user from now on:
 
 ```bash
-ssh-copy-id alice@<vps-ip>
+ssh-copy-id alice@<vps-ip>     # on Windows, see note below
+ssh alice@<vps-ip>
 ```
 
-Then check that `ssh alice@<vps-ip>` logs in without asking for a password.
+Windows has no `ssh-copy-id`. Instead, as root on the VPS, copy root's key across:
+`mkdir -p /home/alice/.ssh && cp /root/.ssh/authorized_keys /home/alice/.ssh/ && chown -R alice: /home/alice/.ssh`.
 
-Now turn off password logins and direct root logins. On the VPS:
+### 2.4 SSH keys only
+
+Turn off password logins and direct root logins, so only your key gets in.
+**On the VPS:**
 
 ```bash
 sudo tee /etc/ssh/sshd_config.d/99-hardening.conf >/dev/null <<'EOF'
@@ -90,13 +237,25 @@ EOF
 sudo sshd -t && sudo systemctl reload ssh
 ```
 
-**Keep your current SSH session open**, and test a *new* login from another
-terminal before you log out. If something is wrong, you can still fix it from
-the session that is already open.
+`sshd -t` checks the settings first; if it prints an error, nothing changes.
 
-### 2.4 Firewall
+**Keep your current SSH session open**, and test a *new* login from a second
+window on your computer before you log out. If something is wrong, you can still
+fix it from the session that is already open.
 
-Allow only SSH and web traffic in:
+Your user's password still works for `sudo`. It just can't be used to log in.
+
+### 2.5 Firewalls
+
+There are two firewalls, and you should set up both:
+
+1. **Your provider's firewall**, in its control panel. It filters traffic before
+   it reaches the VPS.
+2. **ufw**, Ubuntu's own firewall, on the VPS itself.
+
+Both should let in only SSH (TCP 22) and web traffic (TCP 80 and 443, and UDP 443).
+
+#### ufw (on the VPS)
 
 ```bash
 sudo ufw default deny incoming
@@ -104,14 +263,42 @@ sudo ufw default allow outgoing
 sudo ufw allow OpenSSH         # allow SSH *before* enabling, or you lock yourself out
 sudo ufw allow 80/tcp
 sudo ufw allow 443/tcp
-sudo ufw allow 443/udp         # HTTP/3
-sudo ufw enable
+sudo ufw allow 443/udp         # HTTP/3 (optional; browsers fall back to TCP)
+sudo ufw enable                # answer y
 sudo ufw status verbose
 ```
 
-Many providers also have their own firewall in their control panel ("security
-group" or "cloud firewall"). If yours does, open the same ports there: TCP 22,
-80 and 443, and UDP 443.
+#### Provider firewall: example for OVHcloud's Edge Network Firewall
+
+Other providers call theirs a "cloud firewall" or "security group" and work in a
+similar way. OVHcloud's menus change from time to time. As of December 2026: in
+the control panel, open your VPS, click the **IP** link under *Resources*, click
+your IPv4 address, and open the **Edge Firewall** tab.
+
+Rules are checked **in sequence order, and the first rule that matches decides**.
+Later rules are never consulted for that packet. So you list what to allow first,
+and end with a rule that denies everything else. Add these rules, leaving every
+field not mentioned blank, and wait for each to stop showing "pending":
+
+| Sequence | Action | Protocol | Port | Why |
+|---------:|--------|----------|------|-----|
+| 0  | PERMIT | TCP, option **ESTABLISHED** | (none) | Replies to connections the VPS itself opened (updates, downloads) |
+| 1  | PERMIT | TCP  | destination **22**  | SSH |
+| 2  | PERMIT | TCP  | destination **80**  | HTTP (Let's Encrypt uses it too) |
+| 3  | PERMIT | TCP  | destination **443** | HTTPS |
+| 4  | PERMIT | UDP  | **source** 53       | Replies from DNS servers |
+| 5  | PERMIT | ICMP | (none)              | Ping and network error messages |
+| 6  | PERMIT | UDP  | **source** 123      | Replies from time servers |
+| 7  | PERMIT | UDP  | destination **443** | HTTP/3 (optional) |
+| 19 | DENY   | IPv4 | (none)              | Everything else |
+
+Then **enable** the firewall, and test a new SSH login from a second window
+while keeping your current one open.
+
+Why rules 0, 4 and 6 exist: OVHcloud's firewall is *stateless*. It doesn't
+remember which connections the VPS started, so replies coming back would hit the
+final DENY rule unless a rule lets them through. It also filters IPv4 only, which
+is one reason to keep ufw on as well.
 
 > **Docker and ufw.** Docker writes its own firewall rules. Any container port
 > published in a Compose file (`ports:`) is reachable from the internet **even if
@@ -120,37 +307,59 @@ group" or "cloud firewall"). If yours does, open the same ports there: TCP 22,
 > yourself, don't give it a `ports:` entry. If you must, bind it to the server
 > itself only, like this: `"127.0.0.1:8080:8080"`.
 
-### 2.5 Automatic security updates
+### 2.6 Automatic security updates
 
 Ubuntu installs security updates automatically through `unattended-upgrades`.
-Check that it is on:
+Check that it is on (**on the VPS**):
 
 ```bash
-systemctl status unattended-upgrades --no-pager
+systemctl status unattended-upgrades --no-pager      # look for "active (running)"
 ```
 
 If it isn't installed: `sudo apt install unattended-upgrades && sudo dpkg-reconfigure -plow unattended-upgrades`.
 
 Some updates need a reboot. When you log in, Ubuntu tells you if a restart is
-required (or check whether the file `/var/run/reboot-required` exists).
+required (see 2.2).
 
-### 2.6 Optional: fail2ban
+### 2.7 Optional: fail2ban
 
-With password logins turned off, SSH scanners can't get in, but they still fill
-your logs. `fail2ban` blocks addresses that keep trying:
+With password logins off, SSH scanners can't get in, but they still fill your
+logs. `fail2ban` temporarily blocks addresses that keep failing to log in.
+
+It counts **failed SSH logins per IP address**. Web traffic doesn't count, however
+much of it there is. If you share an internet connection, everyone on it shares
+your count.
+
+Its defaults (5 failures in 10 minutes, then a 10-minute block) can lock *you*
+out while you work. These settings are more forgiving. **On the VPS:**
 
 ```bash
-sudo apt install fail2ban      # its default settings protect SSH
+sudo apt install -y fail2ban
+sudo tee /etc/fail2ban/jail.d/sshd-tolerance.local >/dev/null <<'EOF'
+[sshd]
+maxretry = 20
+findtime = 5m
+bantime = 5m
+EOF
+sudo systemctl restart fail2ban
+sudo fail2ban-client get sshd maxretry     # should print 20
 ```
+
+If you do get blocked, wait five minutes, or from another connection run
+`sudo fail2ban-client set sshd unbanip <your-ip>`.
 
 ---
 
 ## 3. Install Docker
 
-Use Docker's own packages; Ubuntu's `docker.io` package is often out of date.
+Docker runs kvstore and the web server (Caddy) in containers. Use Docker's own
+packages; Ubuntu's `docker.io` package is often out of date.
+
+### 3.1 Install
+
 These are the steps from
-[docs.docker.com/engine/install/ubuntu](https://docs.docker.com/engine/install/ubuntu/).
-Check that page in case they have changed.
+[docs.docker.com/engine/install/ubuntu](https://docs.docker.com/engine/install/ubuntu/);
+check that page in case they have changed. **On the VPS:**
 
 ```bash
 sudo apt-get update
@@ -165,12 +374,22 @@ sudo apt-get update
 sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 ```
 
-To run Docker without typing `sudo` each time, add yourself to the `docker`
-group, then log out and back in:
+### 3.2 Let your user run Docker
 
 ```bash
 sudo usermod -aG docker $USER
 ```
+
+**This doesn't take effect in the session you are in.** Log out with `exit`, then
+`ssh` in again. Check that it worked:
+
+```bash
+docker ps
+```
+
+It should print a header line (`CONTAINER ID   IMAGE ...`) and no "permission
+denied" error. (Instead of logging out, `newgrp docker` applies it to the
+current session only.)
 
 Being in the `docker` group is effectively root access to the machine, so add
 only users you would trust with `sudo`.
@@ -179,9 +398,25 @@ only users you would trust with `sudo`.
 
 ## 4. Install CList services
 
+Everything goes under `/srv`, one folder per part:
+
+| Folder | What it holds |
+|--------|---------------|
+| `/srv/proxy` | Caddy, the web server in front of everything |
+| `/srv/apps/kvstore` | kvstore, the account server |
+| `/srv/www/clist.<your-domain>` | CList's web files |
+| `/srv/shared/clist_services` | This installer |
+
+Later add-on services will each get their own folder in `/srv/apps`.
+
+**On the VPS**, give your user ownership of `/srv` (it is empty on a new Ubuntu
+server), then download the installer and run it:
+
 ```bash
-git clone https://github.com/Downes/clist_services.git
-cd clist_services
+sudo chown "$USER": /srv
+mkdir -p /srv/shared
+git clone https://github.com/Downes/clist_services.git /srv/shared/clist_services
+cd /srv/shared/clist_services
 ./setup.sh
 ```
 
@@ -194,20 +429,83 @@ cd clist_services
 - **An email address**, which Let's Encrypt uses only to warn you about expiring
   certificates.
 
-It then checks your DNS, downloads CList, builds kvstore, starts everything and
-waits until kvstore answers over HTTPS.
+It then checks your DNS, downloads CList, builds kvstore (a few minutes the first
+time), starts everything and waits until kvstore answers over HTTPS. It finishes
+with **"Done. Open https://clist.<your-domain> ..."** and a list of where
+everything is.
 
 **There are no passwords or keys to manage.** kvstore creates its own secret key
-on first start and keeps it in its data volume.
+on first start and keeps it in its data folder.
 
-The files `setup.sh` writes (`site.conf`, `compose.override.yml`, `Caddyfile`) are
-specific to your server. To change your answers later, run `./setup.sh` again.
+To change your answers later, run `./setup.sh` again from
+`/srv/shared/clist_services`. It offers your previous answers and never touches
+your data.
+
+If `/srv/proxy` or `/srv/apps/kvstore` already holds files that this installer
+didn't write (for example, a server that already runs other sites), `setup.sh`
+stops rather than overwrite them.
+
+### 4.1 What gets installed
+
+| Part | What it is | Where people reach it |
+|------|------------|-----------------------|
+| **CList** | The app itself: web pages and scripts that run in the browser | `https://clist.<your-domain>` |
+| **kvstore** | Accounts and encrypted storage of each user's service logins | `https://kvstore.<your-domain>` |
+| **Caddy** | The web server in front of both; gets HTTPS certificates automatically | ports 80 and 443 |
+
+CList's **add-on services** (Collab, Chat/Discussions, Annotations, Survey,
+Pastebin, Proxyp, PWS, Server Status) are **not installed**, and your CList is
+set up *not* to use anyone else's. The features that need them aren't available
+on your server until those services are added. One exception: the public RSS
+collections everyone sees under Feeds (such as the CList changelog) come from
+`localrss.downes.ca`, which is open to any CList. You can change all of these
+under **Admin** → **KVStore** (part 5).
+
+### 4.2 What's where
+
+| Path | What it holds |
+|------|---------------|
+| `/srv/proxy/compose.yml` | How the Caddy container runs |
+| `/srv/proxy/Caddyfile` | Web server configuration: which domain goes where |
+| `/srv/proxy/data/` | HTTPS certificates |
+| `/srv/apps/kvstore/compose.yml` | How the kvstore container runs |
+| `/srv/apps/kvstore/compose.override.yml` | Settings for your server: domain, admins, kvstore version |
+| `/srv/apps/kvstore/data/` | **Accounts, encrypted data, admin settings and keys. Back this up** (part 7). Files are owned by root; read them with `sudo`. |
+| `/srv/www/clist.<your-domain>/` | CList's web files, as served to browsers |
+| `/srv/shared/clist_services/site.conf` | Your answers to `setup.sh` |
+| `/srv/shared/clist_services/versions.env` | The exact CList and kvstore versions in use |
+
+`setup.sh` writes the files in `/srv/proxy` and `/srv/apps/kvstore`, and each
+starts with a "Managed by clist_services setup.sh" line. Edits you make to them
+are overwritten the next time `setup.sh` runs. To make a change stick, change the
+matching file in the installer (`/srv/shared/clist_services/proxy/` or
+`.../apps/kvstore/`) instead.
+
+### 4.3 Checking on it
+
+`docker ps` lists every running container, from any folder. Both `kvstore` and
+`proxy-caddy-1` should show "Up".
+
+Commands for one app start with `docker compose`, and work only **from that
+app's folder**, because they look for `compose.yml` in the current folder:
+
+```bash
+cd /srv/apps/kvstore
+docker compose logs --tail=50        # kvstore's recent log
+docker compose restart
+
+cd /srv/proxy
+docker compose logs --tail=50        # Caddy's recent log
+docker compose restart
+```
+
+The containers start again by themselves after a reboot.
 
 ---
 
 ## 5. First login
 
-1. Open `https://clist.<your-domain>`.
+1. Open `https://clist.<your-domain>` in your browser.
 2. Choose to log in. Click **Change** next to the account server, choose
    `kvstore.<your-domain>`, and close the panel.
 3. **Register** an account using one of the admin usernames you gave `setup.sh`.
@@ -216,8 +514,13 @@ Your password never leaves your browser. kvstore receives only a value derived
 from it, so **nobody can recover a lost password, including you as the server
 operator**. Write it down somewhere safe.
 
-As an admin, the App Settings panel (under your account menu) lets you set
-which add-on services your CList uses.
+As an admin, your account panel has an **Admin** tile. It lists the apps whose
+settings you can change. Under **KVStore** are the addresses of the add-on
+services your CList uses ("Default Pastebin", "Default PWS" and so on). They
+start blank (except Default LocalRSS, see 4.1). The other entries in the list
+hold each service's own settings, not its address. Fill one in only if you run that service, or someone
+who runs one has agreed to let your CList use it. Their service has to accept
+requests from your CList's address, or the feature will fail.
 
 > **Registration is open.** Anyone who can reach your kvstore can register an
 > account on it; it allows 5 registrations per hour from one address. Each account
@@ -229,34 +532,46 @@ which add-on services your CList uses.
 ## 6. Upgrading
 
 `versions.env` pins the exact versions of CList and kvstore you run. Updating
-this repository (`git pull`) brings in new pinned versions that have been
-tested together. Then:
+this installer (`git pull`) brings in new versions that have been tested
+together. **On the VPS:**
 
 ```bash
+cd /srv/shared/clist_services
 git pull
-./update-clist.sh                  # new CList files
-docker compose up -d --build       # rebuilds kvstore if its version changed
+./setup.sh                         # press Enter to keep each answer
 ```
 
-Your accounts and settings live in Docker volumes and are not affected.
+`setup.sh` updates CList's files, rebuilds kvstore if its version changed, and
+reloads Caddy. Your accounts and settings in `/srv/apps/kvstore/data` are not
+affected.
 
 ---
 
 ## 7. Backups
 
-Everything that matters is in the `kvstore_data` volume: user accounts,
-encrypted data, admin settings and kvstore's signing key. If you lose the signing
-key, everyone has to log in again. If you lose the volume, every account is gone.
+Everything that matters is in `/srv/apps/kvstore/data/`: user accounts, encrypted data,
+admin settings and kvstore's signing key. If you lose the signing key, everyone
+has to log in again. If you lose the folder, every account is gone.
 
-Back it up with:
+**On the VPS**, make a backup file in your home folder. This stops kvstore for a
+few seconds, so nothing changes while it is copied:
 
 ```bash
-docker run --rm -v clist_services_kvstore_data:/data:ro -v "$PWD":/backup alpine \
-  tar czf /backup/kvstore-$(date +%F).tar.gz -C /data .
+cd /srv/apps/kvstore
+docker compose stop
+sudo tar czf ~/kvstore-$(date +%F).tar.gz data
+sudo chown "$USER": ~/kvstore-*.tar.gz
+docker compose start
 ```
 
-Copy the file somewhere off the server. The volume name begins with the folder
-you cloned into (`clist_services`); check it with `docker volume ls`.
+Then **on your computer**, copy it off the server:
+
+```bash
+scp ubuntu@<vps-ip>:'kvstore-*.tar.gz' .
+```
+
+To restore, on the VPS, from `/srv/apps/kvstore`: `docker compose stop`, then
+`sudo tar xzf ~/kvstore-<date>.tar.gz`, then `docker compose start`.
 
 Account data is encrypted in users' browsers before it reaches kvstore, but the
 backup still holds usernames and kvstore's secret key. Keep it private.
@@ -267,9 +582,15 @@ backup still holds usernames and kvstore's secret key. Keep it private.
 
 | Symptom | Check |
 |---------|-------|
+| `Permission denied` / `are you root?` | The command needs `sudo` in front. In a line with `&&`, each command needs its own `sudo` (part 0). |
+| SSH: `REMOTE HOST IDENTIFICATION HAS CHANGED` | After a reinstall, run `ssh-keygen -R <vps-ip>` on your computer (part 2.1). |
+| SSH suddenly refuses or times out | fail2ban may have blocked you after failed logins: wait five minutes (part 2.7). Also check the provider firewall still allows TCP 22. |
+| `setup.sh`: "Cannot talk to Docker" | You were just added to the `docker` group: log out and back in (part 3.2). |
+| `docker compose`: "no configuration file provided" | Run it from the app's folder: `/srv/apps/kvstore` or `/srv/proxy` (part 4.3). |
+| `setup.sh`: "You can't write to /srv" | Run `sudo chown "$USER": /srv` (part 4). |
+| `setup.sh`: "... was not written by this installer" | That folder already holds someone else's files. Move them aside or merge by hand (part 4). |
 | `setup.sh` warns about DNS | `getent hosts kvstore.<your-domain>` should print your VPS address. Wait for DNS, then re-run. |
-| Browser warns about the certificate | `docker compose logs caddy`. The usual causes are DNS not pointing here yet, ports 80/443 closed in the provider's firewall, or a wrong `AAAA` record. |
-| CList can't log in / "network error" | `docker compose logs kvstore`; check that `https://kvstore.<your-domain>/.well-known/jwks.json` opens in a browser. |
-| No App Settings in the account menu | Make sure you're logged in with a username listed in `site.conf` (`ADMIN_USERNAMES`). |
-
-Status of everything: `docker compose ps`.
+| Browser warns about the certificate | `cd /srv/proxy && docker compose logs`. The usual causes are DNS not pointing here yet, ports 80/443 closed in the provider's firewall, or a wrong `AAAA` record. |
+| CList can't log in / "network error" | `cd /srv/apps/kvstore && docker compose logs`; check that `https://kvstore.<your-domain>/.well-known/jwks.json` opens in a browser. |
+| No **Admin** tile in your account panel | Make sure you're logged in with a username listed in `/srv/shared/clist_services/site.conf` (`ADMIN_USERNAMES`). |
+| A feature (chat, collaborative editing, annotations…) fails | Its add-on service isn't installed or configured on your server (part 4.1). |

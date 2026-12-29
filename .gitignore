@@ -1,6 +1,2 @@
-# Written by setup.sh for one particular server
+# Your answers to setup.sh, for one particular server
 site.conf
-compose.override.yml
-Caddyfile
-# Downloaded CList files (update-clist.sh), including kvstore's generated defaults.js
-clist/

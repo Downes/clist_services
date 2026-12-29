@@ -1,5 +1,6 @@
-# Generated from Caddyfile.template by setup.sh. Edit the template, then re-run
-# setup.sh, rather than editing the generated Caddyfile (it is overwritten).
+# Managed by clist_services setup.sh: written to /srv/proxy/Caddyfile from
+# proxy/Caddyfile.template in the installer. Re-running setup.sh overwrites it,
+# so make lasting changes in the template.
 #
 # Placeholders: __DOMAIN__, __ACME_EMAIL__
 
@@ -10,7 +11,7 @@
 
 # CList: 100% client-side static app
 clist.__DOMAIN__ {
-	root * /srv/clist
+	root * /srv/www/clist.__DOMAIN__
 	encode gzip
 
 	# defaults.js changes whenever an admin saves App Settings, so browsers
