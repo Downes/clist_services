@@ -1,0 +1,44 @@
+# Managed by clist_services setup.sh: copied to /srv/apps/discord_bridge/compose.yml.
+# Edit the copy in the installer (/srv/shared/clist_services/apps/discord_bridge/) and
+# re-run setup.sh, rather than editing the copy in /srv/apps (it is overwritten).
+#
+# Values specific to this server (domain, admin usernames, pinned commit) are
+# in compose.override.yml beside it, also written by setup.sh. Docker Compose
+# merges the two automatically.
+#
+# Discord bridge: lets CList read and post to Discord channels. Two
+# containers from one image: the web API and the bot. data/ holds the channel
+# list and the bot token (set by an admin in CList), so keep it private.
+
+services:
+  discord_bridge:
+    # build: (the pinned GitHub commit) is set in compose.override.yml
+    container_name: discord_bridge   # Caddy reaches it by this name
+    restart: unless-stopped
+    environment:
+      DATA_DIR: /data
+    volumes:
+      - ./data:/data
+    networks:
+      - web
+    logging:
+      driver: json-file
+      options: { max-size: "50m", max-file: "5" }
+  discord_bridge_bot:
+    # build: (the pinned GitHub commit) is set in compose.override.yml
+    container_name: discord_bridge_bot   # no web port; Caddy does not reach it
+    restart: unless-stopped
+    command: ["python", "bot_worker.py"]
+    environment:
+      DATA_DIR: /data
+    volumes:
+      - ./data:/data
+    networks:
+      - web
+    logging:
+      driver: json-file
+      options: { max-size: "50m", max-file: "5" }
+
+networks:
+  web:
+    external: true

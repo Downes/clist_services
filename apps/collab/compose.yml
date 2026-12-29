@@ -1,0 +1,29 @@
+# Managed by clist_services setup.sh: copied to /srv/apps/collab/compose.yml.
+# Edit the copy in the installer (/srv/shared/clist_services/apps/collab/) and
+# re-run setup.sh, rather than editing the copy in /srv/apps (it is overwritten).
+#
+# Values specific to this server (domain, admin usernames, pinned commit) are
+# in compose.override.yml beside it, also written by setup.sh. Docker Compose
+# merges the two automatically.
+#
+# Collab: shared, live-edited documents. data/ holds the documents and settings.
+
+services:
+  collab:
+    # build: (the pinned GitHub commit) is set in compose.override.yml
+    container_name: collab   # Caddy reaches it by this name
+    restart: unless-stopped
+    environment:
+      DATA_DIR: /data
+      PORT: "3003"
+    volumes:
+      - ./data:/data
+    networks:
+      - web
+    logging:
+      driver: json-file
+      options: { max-size: "50m", max-file: "5" }
+
+networks:
+  web:
+    external: true

@@ -1,16 +1,16 @@
 # Running your own CList services server
 
-This guide sets up your own copy of CList and its account server (kvstore) on
-a VPS, at `https://clist.<your-domain>` and `https://kvstore.<your-domain>`.
-People who use your CList keep their encrypted account data on your server
-instead of someone else's.
+This guide sets up your own copy of CList, its account server (kvstore) and its
+add-on services on a VPS, at `https://clist.<your-domain>`,
+`https://kvstore.<your-domain>` and so on. People who use your CList keep their
+encrypted account data on your server instead of someone else's.
 
 Expect about an hour, most of it in part 2 (preparing the VPS).
 
-**What this installs today:** CList and kvstore only. CList's add-on services
-(collaborative editing, chat, annotations, surveys, pastebin and so on) are not
-part of this installer yet, so those features are switched off on your server.
-See [What gets installed](#41-what-gets-installed).
+**What this installs:** CList, kvstore, and the add-on services for annotations,
+collaborative editing, the Discord bridge, chat (Discussions), LaTeX to PDF,
+RSS reading (LocalRSS), pastebin, the web proxy (Proxyp) and surveys. See
+[What gets installed](#41-what-gets-installed).
 
 **Contents**
 
@@ -51,8 +51,10 @@ See [What gets installed](#41-what-gets-installed).
 
 You need:
 
-- **A VPS** running **Ubuntu 24.04 LTS**. 1 CPU, 1 GB RAM and 20 GB of disk are
-  enough. This guide uses OVHcloud as its example, but any provider works.
+- **A VPS** running **Ubuntu 24.04 LTS**, with at least 2 GB RAM and 40 GB of
+  disk (1 CPU is enough). The services together use about 1 GB of memory when
+  idle, and building them takes about 5 GB of disk. This guide uses OVHcloud
+  as its example, but any provider works.
 - **A domain name** you control, and access to its DNS settings.
 - **An SSH key** on your computer (next section).
 
@@ -111,8 +113,8 @@ provider's email or control panel says which.
 ### 1.3 DNS records
 
 Each service gets its own name under your domain: `clist.<your-domain>`,
-`kvstore.<your-domain>`, and later one per add-on service (`pastebin.`, `collab.`
-and so on). Separate names keep each service in its own browser security zone,
+`kvstore.<your-domain>`, and one per add-on service (`pastebin.`, `collab.`
+and so on, eleven names in all). Separate names keep each service in its own browser security zone,
 so a bug in one can't reach CList's logins.
 
 At your DNS provider, choose **one** of these, pointing at the VPS's IPv4 address.
@@ -133,13 +135,17 @@ wildcard out of it, put the services one level down: create `*.apps` (for
 example), and give `setup.sh` `apps.<your-domain>` as the base domain. CList is
 then at `clist.apps.<your-domain>`.
 
-**Option B: one record per name.** Create these now, and one more each time you
-add a service:
+**Option B: one record per name.** Create an `A` record pointing at your VPS
+IPv4 address for each of these names:
+
+`clist`, `kvstore`, `annotations`, `collab`, `discord`, `discussions`,
+`texcompile`, `localrss`, `pastebin`, `proxyp`, `survey`
 
 | Type | Name      | Value         |
 |------|-----------|---------------|
 | A    | `clist`   | your VPS IPv4 |
 | A    | `kvstore` | your VPS IPv4 |
+| ...  | (and so on for the rest) | your VPS IPv4 |
 
 If your VPS also has an IPv6 address, you can add matching `AAAA` records (`*` for
 option A), but **don't add `AAAA` records unless the server really answers on IPv6.** Let's
@@ -404,10 +410,9 @@ Everything goes under `/srv`, one folder per part:
 |--------|---------------|
 | `/srv/proxy` | Caddy, the web server in front of everything |
 | `/srv/apps/kvstore` | kvstore, the account server |
+| `/srv/apps/<service>` | Each add-on service, such as `/srv/apps/collab` |
 | `/srv/www/clist.<your-domain>` | CList's web files |
 | `/srv/shared/clist_services` | This installer |
-
-Later add-on services will each get their own folder in `/srv/apps`.
 
 **On the VPS**, give your user ownership of `/srv` (it is empty on a new Ubuntu
 server), then download the installer and run it:
@@ -429,8 +434,11 @@ cd /srv/shared/clist_services
 - **An email address**, which Let's Encrypt uses only to warn you about expiring
   certificates.
 
-It then checks your DNS, downloads CList, builds kvstore (a few minutes the first
-time), starts everything and waits until kvstore answers over HTTPS. It finishes
+It then checks your DNS, downloads CList, builds kvstore and each service from
+GitHub, starts everything and waits until kvstore answers over HTTPS. The first
+run takes a while, about 15 to 30 minutes depending on the VPS. Later runs are
+quick, because only a service whose version changed is rebuilt. If one service
+fails to start, `setup.sh` carries on with the others and names it at the end. It finishes
 with **"Done. Open https://clist.<your-domain> ..."** and a list of where
 everything is.
 
@@ -451,15 +459,24 @@ stops rather than overwrite them.
 |------|------------|-----------------------|
 | **CList** | The app itself: web pages and scripts that run in the browser | `https://clist.<your-domain>` |
 | **kvstore** | Accounts and encrypted storage of each user's service logins | `https://kvstore.<your-domain>` |
-| **Caddy** | The web server in front of both; gets HTTPS certificates automatically | ports 80 and 443 |
+| **Annotations** | Saves and shares annotations on web pages | `https://annotations.<your-domain>` |
+| **Collab** | Collaborative editing, and share links for documents | `https://collab.<your-domain>` |
+| **Discord bridge** | Posts to and reads from Discord; idle until an admin gives it a Discord bot token; that first bot claims it (part 5) | `https://discord.<your-domain>` |
+| **Discussions** | Finds chat partners for CList's peer-to-peer chat | `https://discussions.<your-domain>` |
+| **LaTeX compiler** | Turns LaTeX documents into PDFs | `https://texcompile.<your-domain>` |
+| **LocalRSS** | Collects RSS feeds for CList's reader, and public feed collections | `https://localrss.<your-domain>` |
+| **Pastebin** | Shares text and documents by link | `https://pastebin.<your-domain>` |
+| **Proxyp** | Fetches web pages that block direct requests from the browser, for logged-in users | `https://proxyp.<your-domain>` |
+| **Survey** | Builds surveys anyone with the link can answer | `https://survey.<your-domain>` |
+| **Caddy** | The web server in front of all of them; gets HTTPS certificates automatically | ports 80 and 443 |
 
-CList's **add-on services** (Collab, Chat/Discussions, Annotations, Survey,
-Pastebin, Proxyp, PWS, Server Status) are **not installed**, and your CList is
-set up *not* to use anyone else's. The features that need them aren't available
-on your server until those services are added. One exception: the public RSS
-collections everyone sees under Feeds (such as the CList changelog) come from
-`localrss.downes.ca`, which is open to any CList. You can change all of these
-under **Admin** → **KVStore** (part 5).
+Not installed: **PWS** and **Server Status**. CList hides those features on a
+server that doesn't offer them.
+
+Your CList uses your own services, not anyone else's. Their addresses are under
+**Admin** → **KVStore** (part 5). A new LocalRSS starts empty, so the public feed
+collections some CList servers offer (such as the CList changelog) aren't there
+until you add your own.
 
 ### 4.2 What's where
 
@@ -471,20 +488,22 @@ under **Admin** → **KVStore** (part 5).
 | `/srv/apps/kvstore/compose.yml` | How the kvstore container runs |
 | `/srv/apps/kvstore/compose.override.yml` | Settings for your server: domain, admins, kvstore version |
 | `/srv/apps/kvstore/data/` | **Accounts, encrypted data, admin settings and keys. Back this up** (part 7). Files are owned by root; read them with `sudo`. |
+| `/srv/apps/<service>/` | The same three things for each add-on service: `compose.yml`, `compose.override.yml`, and `data/` with that service's saved content (annotations, documents, pastes, surveys, feeds...). **Back these up too.** |
 | `/srv/www/clist.<your-domain>/` | CList's web files, as served to browsers |
 | `/srv/shared/clist_services/site.conf` | Your answers to `setup.sh` |
-| `/srv/shared/clist_services/versions.env` | The exact CList and kvstore versions in use |
+| `/srv/shared/clist_services/versions.env` | The exact versions of CList and each service in use |
 
-`setup.sh` writes the files in `/srv/proxy` and `/srv/apps/kvstore`, and each
+`setup.sh` writes the files in `/srv/proxy` and `/srv/apps/*`, and each
 starts with a "Managed by clist_services setup.sh" line. Edits you make to them
 are overwritten the next time `setup.sh` runs. To make a change stick, change the
 matching file in the installer (`/srv/shared/clist_services/proxy/` or
-`.../apps/kvstore/`) instead.
+`.../apps/<service>/`) instead.
 
 ### 4.3 Checking on it
 
-`docker ps` lists every running container, from any folder. Both `kvstore` and
-`proxy-caddy-1` should show "Up".
+`docker ps` lists every running container, from any folder. Each service
+(`kvstore`, `collab`, `survey` and so on, plus `discord_bridge_bot` and
+`proxy-caddy-1`) should show "Up".
 
 Commands for one app start with `docker compose`, and work only **from that
 app's folder**, because they look for `compose.yml` in the current folder:
@@ -516,11 +535,21 @@ operator**. Write it down somewhere safe.
 
 As an admin, your account panel has an **Admin** tile. It lists the apps whose
 settings you can change. Under **KVStore** are the addresses of the add-on
-services your CList uses ("Default Pastebin", "Default PWS" and so on). They
-start blank (except Default LocalRSS, see 4.1). The other entries in the list
-hold each service's own settings, not its address. Fill one in only if you run that service, or someone
-who runs one has agreed to let your CList use it. Their service has to accept
-requests from your CList's address, or the feature will fail.
+services your CList uses ("Default Pastebin", "Default Collab" and so on). They
+start out pointing at the services on your own server; PWS and Server Status
+start blank. The other entries in the list hold each service's own settings,
+such as whether it is enabled.
+
+> **Claim the Discord bridge.** The first working Discord bot token the bridge
+> is given becomes its admin, and only that bot's tokens are accepted
+> afterwards. Only an admin can give that first token: log in to CList as one
+> of the admin usernames you gave `setup.sh`, then set up your bot in CList's
+> Discord settings.
+
+You can point an address at someone else's service instead, if they have agreed
+to let your CList use it. Their service has to accept requests from your
+CList's address, or the feature will fail. Clearing an address puts back the
+one `setup.sh` set; to turn a service off, use its own **Enabled** setting.
 
 > **Registration is open.** Anyone who can reach your kvstore can register an
 > account on it; it allows 5 registrations per hour from one address. Each account
@@ -531,7 +560,7 @@ requests from your CList's address, or the feature will fail.
 
 ## 6. Upgrading
 
-`versions.env` pins the exact versions of CList and kvstore you run. Updating
+`versions.env` pins the exact versions of CList and each service you run. Updating
 this installer (`git pull`) brings in new versions that have been tested
 together. **On the VPS:**
 
@@ -541,40 +570,45 @@ git pull
 ./setup.sh                         # press Enter to keep each answer
 ```
 
-`setup.sh` updates CList's files, rebuilds kvstore if its version changed, and
-reloads Caddy. Your accounts and settings in `/srv/apps/kvstore/data` are not
-affected.
+`setup.sh` updates CList's files, rebuilds each service whose version changed,
+and reloads Caddy. The `data/` folders (accounts, settings and everything users
+have saved) are not affected.
 
 ---
 
 ## 7. Backups
 
-Everything that matters is in `/srv/apps/kvstore/data/`: user accounts, encrypted data,
+Everything that matters is in the `data/` folders under `/srv/apps`.
+The most important is `/srv/apps/kvstore/data/`: user accounts, encrypted data,
 admin settings and kvstore's signing key. If you lose the signing key, everyone
-has to log in again. If you lose the folder, every account is gone.
+has to log in again. If you lose the folder, every account is gone. The other
+services' `data/` folders hold what users saved there: annotations, documents,
+pastes, surveys and their answers, feeds.
 
-**On the VPS**, make a backup file in your home folder. This stops kvstore for a
-few seconds, so nothing changes while it is copied:
+**On the VPS**, make one backup file of them all in your home folder. This
+stops the services for a few seconds, so nothing changes while they are copied:
 
 ```bash
-cd /srv/apps/kvstore
-docker compose stop
-sudo tar czf ~/kvstore-$(date +%F).tar.gz data
-sudo chown "$USER": ~/kvstore-*.tar.gz
-docker compose start
+cd /srv/apps
+for d in */; do (cd "$d" && docker compose stop); done
+sudo tar czf ~/clist-services-$(date +%F).tar.gz */data
+sudo chown "$USER": ~/clist-services-*.tar.gz
+for d in */; do (cd "$d" && docker compose start); done
 ```
 
 Then **on your computer**, copy it off the server:
 
 ```bash
-scp ubuntu@<vps-ip>:'kvstore-*.tar.gz' .
+scp ubuntu@<vps-ip>:'clist-services-*.tar.gz' .
 ```
 
-To restore, on the VPS, from `/srv/apps/kvstore`: `docker compose stop`, then
-`sudo tar xzf ~/kvstore-<date>.tar.gz`, then `docker compose start`.
+To restore, on the VPS: stop the services as above, then
+`cd /srv/apps && sudo tar xzf ~/clist-services-<date>.tar.gz`, then start them
+again.
 
 Account data is encrypted in users' browsers before it reaches kvstore, but the
-backup still holds usernames and kvstore's secret key. Keep it private.
+backup still holds usernames, kvstore's secret key, and other services' content
+that isn't encrypted (such as pastes and survey answers). Keep it private.
 
 ---
 
@@ -586,11 +620,12 @@ backup still holds usernames and kvstore's secret key. Keep it private.
 | SSH: `REMOTE HOST IDENTIFICATION HAS CHANGED` | After a reinstall, run `ssh-keygen -R <vps-ip>` on your computer (part 2.1). |
 | SSH suddenly refuses or times out | fail2ban may have blocked you after failed logins: wait five minutes (part 2.7). Also check the provider firewall still allows TCP 22. |
 | `setup.sh`: "Cannot talk to Docker" | You were just added to the `docker` group: log out and back in (part 3.2). |
-| `docker compose`: "no configuration file provided" | Run it from the app's folder: `/srv/apps/kvstore` or `/srv/proxy` (part 4.3). |
+| `docker compose`: "no configuration file provided" | Run it from the app's folder, such as `/srv/apps/kvstore` or `/srv/proxy` (part 4.3). |
+| `setup.sh`: "... did not start" | `cd /srv/apps/<service> && docker compose logs`. A build that ran out of memory or disk is the usual cause (part 1); free some up and re-run `setup.sh`. |
 | `setup.sh`: "You can't write to /srv" | Run `sudo chown "$USER": /srv` (part 4). |
 | `setup.sh`: "... was not written by this installer" | That folder already holds someone else's files. Move them aside or merge by hand (part 4). |
 | `setup.sh` warns about DNS | `getent hosts kvstore.<your-domain>` should print your VPS address. Wait for DNS, then re-run. |
 | Browser warns about the certificate | `cd /srv/proxy && docker compose logs`. The usual causes are DNS not pointing here yet, ports 80/443 closed in the provider's firewall, or a wrong `AAAA` record. |
 | CList can't log in / "network error" | `cd /srv/apps/kvstore && docker compose logs`; check that `https://kvstore.<your-domain>/.well-known/jwks.json` opens in a browser. |
 | No **Admin** tile in your account panel | Make sure you're logged in with a username listed in `/srv/shared/clist_services/site.conf` (`ADMIN_USERNAMES`). |
-| A feature (chat, collaborative editing, annotations…) fails | Its add-on service isn't installed or configured on your server (part 4.1). |
+| A feature (chat, collaborative editing, annotations…) fails | Check that service's log (`cd /srv/apps/<service> && docker compose logs`) and its address under **Admin** → **KVStore** (part 5). |

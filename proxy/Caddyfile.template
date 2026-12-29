@@ -2,11 +2,61 @@
 # proxy/Caddyfile.template in the installer. Re-running setup.sh overwrites it,
 # so make lasting changes in the template.
 #
-# Placeholders: __DOMAIN__, __ACME_EMAIL__
+# setup.sh fills in the placeholders (capitals between double underscores):
+# DOMAIN, DOMAIN_RE (the domain with its dots escaped, for regular
+# expressions) and ACME_EMAIL.
+#
+# Which websites may call each service from a browser (CORS) follows the
+# original CList services server:
+#   - "Restricted" services (kvstore, collab's API, discussions, LocalRSS's
+#     personal routes) answer only this install's own CList, plus the CList
+#     desktop launcher, which runs on the user's own computer. Use the
+#     cors_restricted snippet below.
+#   - The others answer any website ("*"). Their requests carry the user's
+#     token in a header, never a cookie, so another site can't act for a
+#     visitor; collab's share links and LocalRSS's public collections are
+#     meant to be read from any CList.
 
 {
 	# Let's Encrypt uses this address for certificate expiry notices only
 	email __ACME_EMAIL__
+}
+
+# Answer browser requests only from the origins matched by a regular
+# expression. Credentials are allowed, so the exact Origin is echoed back
+# (never "*"), with "Vary: Origin" so caches keep origins apart.
+# Arguments: <origin regex> <allowed methods> <allowed request headers>
+(cors_restricted) {
+	@cors_preflight {
+		method OPTIONS
+		header_regexp Origin "{args[0]}"
+	}
+	handle @cors_preflight {
+		header Access-Control-Allow-Origin "{http.request.header.Origin}"
+		header Access-Control-Allow-Credentials "true"
+		header Access-Control-Allow-Methods "{args[1]}"
+		header Access-Control-Allow-Headers "{args[2]}"
+		respond 204
+	}
+	@cors_allowed header_regexp Origin "{args[0]}"
+	header @cors_allowed >Access-Control-Allow-Origin "{http.request.header.Origin}"
+	header @cors_allowed >Access-Control-Allow-Credentials "true"
+	header @cors_allowed +Vary "Origin"
+}
+
+# Answer browser requests from any website.
+# Arguments: <allowed methods>
+(cors_open) {
+	@cors_preflight method OPTIONS
+	handle @cors_preflight {
+		header Access-Control-Allow-Origin "*"
+		header Access-Control-Allow-Methods "{args[0]}"
+		header Access-Control-Allow-Headers "Content-Type, Authorization"
+		respond 204
+	}
+	header Access-Control-Allow-Origin "*"
+	header Access-Control-Allow-Methods "{args[0]}"
+	header Access-Control-Allow-Headers "Content-Type, Authorization"
 }
 
 # CList: 100% client-side static app
@@ -28,28 +78,98 @@ clist.__DOMAIN__ {
 
 # kvstore: accounts and encrypted credential storage (JSON API only)
 #
-# CORS is handled here, not in the Flask app. Only this install's own CList
-# may call kvstore from a browser. To allow another origin (e.g. an add-on
-# service with its own browser login), duplicate the @options_clist and
-# @cors_clist pair for it.
+# CORS is handled here, not in the Flask app. Allowed: this install's CList,
+# the Survey and LocalRSS pages (each has its own login form), and LocalRSS's
+# desktop app (http://127.0.0.1 on any port). The CList desktop launcher needs
+# no entry: it relays kvstore calls itself.
 kvstore.__DOMAIN__ {
-	@options_clist {
-		method OPTIONS
-		header Origin https://clist.__DOMAIN__
-	}
-	@cors_clist header Origin https://clist.__DOMAIN__
+	import cors_restricted "^(https://(clist|survey|localrss)\.__DOMAIN_RE__|http://127\.0\.0\.1:\d+)$" "GET, POST, PUT, DELETE, OPTIONS" "Content-Type, Authorization"
+	reverse_proxy kvstore:5000
+}
 
-	handle @options_clist {
-		header Access-Control-Allow-Origin "https://clist.__DOMAIN__"
-		header Access-Control-Allow-Credentials "true"
-		header Access-Control-Allow-Methods "GET, POST, PUT, DELETE, OPTIONS"
-		header Access-Control-Allow-Headers "Content-Type, Authorization"
-		respond 204
-	}
+# The add-on services. Each is an app in /srv/apps/<folder>, reached by its
+# container name over the "web" network. To leave one out, see docs/guide.md.
 
+# Annotations (/srv/apps/annotations): sends its own CORS headers (any website)
+annotations.__DOMAIN__ {
+	reverse_proxy annotations:8083
+}
+
+# Collab (/srv/apps/collab): shared documents
+collab.__DOMAIN__ {
+	# Share links (/doc/...) are read-only and open to any CList
+	@doc path /doc/*
+	handle @doc {
+		@docopts method OPTIONS
+		handle @docopts {
+			header Access-Control-Allow-Origin "*"
+			header Access-Control-Allow-Methods "GET, HEAD, OPTIONS"
+			header Access-Control-Allow-Headers "Content-Type"
+			respond 204
+		}
+		header Access-Control-Allow-Origin "*"
+		reverse_proxy collab:3003
+	}
+	# Everything else (the API and the live editing connection): restricted
 	handle {
-		header @cors_clist >Access-Control-Allow-Origin "https://clist.__DOMAIN__"
-		header @cors_clist >Access-Control-Allow-Credentials "true"
-		reverse_proxy kvstore:5000
+		import cors_restricted "^https://(clist\.__DOMAIN_RE__|localhost:51888|localhost\.mooc\.ca:51888)$" "GET, POST, PUT, PATCH, DELETE, OPTIONS" "Content-Type, Authorization"
+		reverse_proxy collab:3003
 	}
+}
+
+# Discord bridge (/srv/apps/discord_bridge)
+discord.__DOMAIN__ {
+	import cors_open "GET, POST, PUT, DELETE, OPTIONS"
+	reverse_proxy discord_bridge:8086
+}
+
+# Discussions (/srv/apps/discussions): the chat room directory, restricted
+discussions.__DOMAIN__ {
+	import cors_restricted "^https://(clist\.__DOMAIN_RE__|localhost:51888|localhost\.mooc\.ca:51888)$" "GET, POST, DELETE, OPTIONS" "Content-Type, Authorization"
+	reverse_proxy discussions:8082
+}
+
+# LaTeX compiler (/srv/apps/latex_compile)
+texcompile.__DOMAIN__ {
+	import cors_open "GET, POST, OPTIONS"
+	reverse_proxy latex_compile:8099
+}
+
+# LocalRSS (/srv/apps/localrss_reader): feed harvesting and its own reader page
+localrss.__DOMAIN__ {
+	# Public collections: read-only, open to any CList
+	@collections path /api/collections*
+	handle @collections {
+		@collopts method OPTIONS
+		handle @collopts {
+			header Access-Control-Allow-Origin "*"
+			header Access-Control-Allow-Methods "GET, OPTIONS"
+			header Access-Control-Allow-Headers "Content-Type, Authorization, X-Kvstore-Url"
+			respond 204
+		}
+		header Access-Control-Allow-Origin "*"
+		reverse_proxy localrss_reader:8787
+	}
+	# Everything else needs a login (checked by the app): restricted
+	handle {
+		import cors_restricted "^https://clist\.__DOMAIN_RE__$" "GET, POST, PUT, OPTIONS" "Content-Type, Authorization, X-Kvstore-Url"
+		reverse_proxy localrss_reader:8787
+	}
+}
+
+# Pastebin (/srv/apps/pastebin)
+pastebin.__DOMAIN__ {
+	import cors_open "GET, POST, PUT, DELETE, OPTIONS"
+	reverse_proxy pastebin:5001
+}
+
+# Proxyp (/srv/apps/proxyp): sends its own CORS headers (any website)
+proxyp.__DOMAIN__ {
+	reverse_proxy proxyp:8081
+}
+
+# Survey (/srv/apps/survey): survey editor page plus public response forms
+survey.__DOMAIN__ {
+	import cors_open "GET, POST, PUT, DELETE, OPTIONS"
+	reverse_proxy survey:8085
 }
