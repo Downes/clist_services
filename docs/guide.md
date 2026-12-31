@@ -551,6 +551,17 @@ to let your CList use it. Their service has to accept requests from your
 CList's address, or the feature will fail. Clearing an address puts back the
 one `setup.sh` set; to turn a service off, use its own **Enabled** setting.
 
+### 5.1 Host agreements
+
+Under **Admin → Host agreements** you can ask other CList servers to let
+your users use their services, and decide whose users may use yours.
+Agreements are one-way: accepting another server doesn't mean it accepts
+you, though you can offer to. The panel suggests a few servers to ask
+(kvstore.mooc.ca, kvstore.downes.ca and kvstore.fallacies.ca); nothing is
+sent to any of them until you ask. Change the suggestions under
+**Admin → KVStore** ("Suggested hosts"). Accepting another server's users
+never gives them admin rights on yours.
+
 > **Registration is open.** Anyone who can reach your kvstore can register an
 > account on it; it allows 5 registrations per hour from one address. Each account
 > stores only its own encrypted data, but bear it in mind when choosing who you

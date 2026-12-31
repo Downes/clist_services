@@ -124,6 +124,14 @@ sed -e "s/__DOMAIN_RE__/${DOMAIN//./\\\\.}/g" -e "s/__DOMAIN__/$DOMAIN/g" \
     proxy/Caddyfile.template | install_managed "$SRV/proxy/Caddyfile"
 
 # kvstore
+# Several hosts, not one, so no host becomes central (draft
+# host-agreements.md 5.3.6); never this server's own kvstore
+SUGGESTED_HOSTS=""
+for h in https://kvstore.mooc.ca https://kvstore.downes.ca \
+         https://kvstore.fallacies.ca; do
+    [ "$h" = "https://kvstore.$DOMAIN" ] ||
+        SUGGESTED_HOSTS="${SUGGESTED_HOSTS:+$SUGGESTED_HOSTS,}$h"
+done
 install_managed "$SRV/apps/kvstore/compose.yml" < apps/kvstore/compose.yml
 install_managed "$SRV/apps/kvstore/compose.override.yml" <<EOF
 # $MARK on $now. Re-run setup.sh rather than editing by hand.
@@ -141,6 +149,10 @@ services:
       CORS_ORIGIN: https://clist.$DOMAIN
       ADMIN_USERNAMES: $ADMIN_USERNAMES
       ALLOWED_KVSTORE_URLS: https://kvstore.$DOMAIN
+      # Hosts Admin -> Host agreements suggests asking for an agreement.
+      # Suggestions only: nothing is sent until an admin asks. Change them
+      # under Admin -> KVStore ("Suggested hosts").
+      SUGGESTED_HOSTS: $SUGGESTED_HOSTS
       # The add-on services CList offers, all installed by setup.sh on this
       # server. A blank address means this server doesn't offer that service,
       # and CList leaves it out. An admin can change an address under
